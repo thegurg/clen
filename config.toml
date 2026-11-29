@@ -1,0 +1,57 @@
+# clipper config — every value here can be overridden from the CLI.
+# Secrets live in .env, never in this file.
+
+[general]
+output_dir = "output"
+cache_dir = "cache"
+keep_source = false          # keep the downloaded source after a successful render
+
+[download]
+# Prefer h264/mp4 so the source decodes fast and everywhere.
+format = "bv*[height<=%H][ext=mp4]+ba[ext=m4a]/b[height<=%H][ext=mp4]/bv*[height<=%H]+ba/b[height<=%H]/bv*+ba/b"
+max_height = 1080
+cookies_from_browser = ""    # e.g. "firefox" for age-restricted / members-only
+
+[transcribe]
+model = "small.en"           # tiny.en | base.en | small.en | medium.en | large-v3 | distil-large-v3
+language = "en"
+compute_type = "int8"
+beam_size = 5
+vad = true
+
+[select]
+provider = "heuristic"       # heuristic | groq | ollama
+clips = 3
+min_sec = 30
+max_sec = 60
+step_sec = 4
+
+[llm.groq]
+base_url = "https://api.groq.com/openai/v1"
+model = "openai/gpt-oss-120b"
+api_key_env = "GROQ_API_KEY"
+reasoning_effort = "low"
+
+[llm.ollama]
+base_url = "http://localhost:11434/v1"
+model = "qwen3:8b"
+api_key_env = "OLLAMA_API_KEY"
+
+[render]
+width = 1080
+height = 1920
+fps = 30
+crf = 20
+preset = "veryfast"
+blur_sigma = 6
+background_brightness = -0.12
+font = "Anton"
+font_size = 84
+uppercase = true
+font_color = "&H00FFFFFF"        # ASS &HAABBGGRR — white
+highlight_color = "&H0000D4FF"   # ASS &HAABBGGRR — warm yellow
+outline_color = "&H00000000"
+outline = 6
+shadow = 2
+margin_v = 300                   # keeps captions above TikTok/Reels UI
+max_words_per_cue = 3

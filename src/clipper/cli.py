@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+from .config import load_config, log
+from .pipeline import STAGES, run
+from .util import ClipperError
+
+__version__ = "0.1.0"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="clip",
+        description="Give a link, get vertical shorts. Fully local.",
+    )
+    parser.add_argument("url", nargs="?", help="video URL (YouTube, and anything yt-dlp supports)")
+    parser.add_argument("--file", "-f", help="use a local video file instead of a URL")
+
+    parser.add_argument("--clips", type=int, help="how many clips to cut (default: config)")
+    parser.add_argument("--min", type=float, help="minimum clip length in seconds")
+    parser.add_argument("--max", type=float, help="maximum clip length in seconds")
+    parser.add_argument(
+        "--provider",
+        choices=["heuristic", "groq", "ollama"],
+        help="how to pick moments (default: heuristic)",
+    )
+    parser.add_argument("--model", help="whisper model, e.g. small.en / medium.en")
+    parser.add_argument("--language", help="source language code, or 'auto'")
+    parser.add_argument("--max-height", type=int, help="cap download height, e.g. 720")
+
+    parser.add_argument("--dry-run", action="store_true", help="select moments only, no render")
+    parser.add_argument(
+        "--from",
+        dest="start_stage",
+        choices=STAGES,
+        default="download",
+        help="resume from a stage using cached files",
+    )
+    parser.add_argument("--keep-source", action="store_true", help="keep the downloaded source")
+    parser.add_argument("--output", help="output directory")
+    parser.add_argument("--config", help="path to config.toml")
+
+    parser.add_argument("--font", help="subtitle font family (see assets/fonts)")
+    parser.add_argument("--preset", help="x264 preset (veryfast is a good default)")
+    parser.add_argument("--crf", type=int, help="x264 quality (lower = better, default 20)")
+    parser.add_argument("--api-key", help="API key for the selected LLM provider")
+    parser.add_argument("--version", action="version", version=f"clipper {__version__}")
+    return parser
+
+
+def apply_overrides(cfg, args: argparse.Namespace) -> None:
+    pairs = [
+        ("select.clips", args.clips),
+        ("select.min_sec", args.min),
+        ("select.max_sec", args.max),
+        ("select.provider", args.provider),
+        ("transcribe.model", args.model),
+        ("transcribe.language", args.language),
+        ("download.max_height", args.max_height),
+        ("general.keep_source", True if args.keep_source else None),
+        ("general.output_dir", args.output),
+        ("render.font", args.font),
+        ("render.preset", args.preset),
+        ("render.crf", args.crf),
+    ]
+    for key, value in pairs:
+        if value is not None:
+            cfg.set(key, value)
+
+    if args.api_key:
+        provider = str(cfg.get("select.provider", "groq"))
+        env_name = cfg.get(f"llm.{provider}.api_key_env", f"{provider.upper()}_API_KEY")
+        os.environ[str(env_name)] = args.api_key
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if not args.url and not args.file:
+        parser.print_help()
+        log("")
+        log("example: ./clip \"https://www.youtube.com/watch?v=...\"")
+        return 2
+
+    cfg = load_config(args.config)
+    apply_overrides(cfg, args)
+
+    log("clipper · link → shorts")
+    try:
+        return run(
+            cfg,
+            url=args.url,
+            file=args.file,
+            dry_run=args.dry_run,
+            start_stage=args.start_stage,
+        )
+    except KeyboardInterrupt:
+        log("\ninterrupted")
+        return 130
+    except (ClipperError, RuntimeError) as exc:
+        log(f"error: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

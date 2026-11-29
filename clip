@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$(readlink -f "$0")")"
+
+if [[ ! -x .venv/bin/python ]]; then
+  echo "venv not found. run: uv sync" >&2
+  exit 1
+fi
+
+exec env PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" .venv/bin/python -m clipper "$@"
