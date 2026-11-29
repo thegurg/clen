@@ -53,19 +53,22 @@ def _print_clips(clips: list[Clip], meta: SourceMeta) -> None:
         log("")
 
 
-def _write_notes(out_dir: Path, clips: list[Clip], meta: SourceMeta) -> None:
+def _write_notes(out_dir: Path, clips: list[Clip], meta: SourceMeta, prefix: str = "") -> None:
     lines = [f"SOURCE: {meta.title}", f"URL: {meta.url or meta.path}", ""]
     for idx, clip in enumerate(clips, 1):
         lines += [
             f"CLIP {idx:02d}  {fmt_time(clip.start)} → {fmt_time(clip.end)}  ({clip.duration:.1f}s)",
-            f"file: clip_{idx:02d}.mp4",
+            f"file: {prefix}clip_{idx:02d}.mp4",
             f"title: {clip.title}",
             f"caption: {clip.caption}",
             f"hashtags: {' '.join(clip.hashtags)}",
             "",
         ]
-    (out_dir / "clips.txt").write_text("\n".join(lines), encoding="utf-8")
-    _save_json(out_dir / "clips.json", {"source": meta.to_dict(), "clips": [c.to_dict() for c in clips]})
+    (out_dir / f"{prefix}clips.txt").write_text("\n".join(lines), encoding="utf-8")
+    _save_json(
+        out_dir / f"{prefix}clips.json",
+        {"source": meta.to_dict(), "clips": [c.to_dict() for c in clips]},
+    )
 
 
 def run(
@@ -147,12 +150,18 @@ def run(
     _print_clips(clips, meta)
 
     # ── output ───────────────────────────────────────────────────────────
-    out_dir = output_root / f"{slugify(meta.title)}-{meta.id[:6]}"
+    slug = f"{slugify(meta.title)}-{meta.id[:6]}"
+    if bool(cfg.get("general.flat_output", False)):
+        out_dir = output_root
+        prefix = f"{slug}_"
+    else:
+        out_dir = output_root / slug
+        prefix = ""
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if dry_run:
-        _write_notes(out_dir, clips, meta)
-        log(f"dry run: no render. notes → {out_dir / 'clips.txt'}")
+        _write_notes(out_dir, clips, meta, prefix)
+        log(f"dry run: no render. notes → {out_dir / f'{prefix}clips.txt'}")
         return 0
 
     if stage_idx <= 3:
@@ -165,13 +174,13 @@ def run(
                 meta,
                 clip,
                 ass_path,
-                out_dir / f"clip_{idx:02d}.mp4",
+                out_dir / f"{prefix}clip_{idx:02d}.mp4",
                 cfg,
                 idx,
                 len(clips),
                 plan=plan,
             )
-        _write_notes(out_dir, clips, meta)
+        _write_notes(out_dir, clips, meta, prefix)
 
     if not bool(cfg.get("general.keep_source", False)) and not meta.local:
         try:
@@ -184,8 +193,8 @@ def run(
     log("")
     log(f"done in {elapsed / 60:.1f} min → {out_dir}")
     for idx in range(1, len(clips) + 1):
-        clip_path = out_dir / f"clip_{idx:02d}.mp4"
+        clip_path = out_dir / f"{prefix}clip_{idx:02d}.mp4"
         if clip_path.is_file():
             log(f"  {clip_path.name}  {clip_path.stat().st_size / 1e6:.1f} MB")
-    log(f"  clips.txt")
+    log(f"  {prefix}clips.txt")
     return 0

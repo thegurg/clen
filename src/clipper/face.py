@@ -91,14 +91,14 @@ def _track(
     cfg: Config,
     sw: int,
     sh: int,
-) -> tuple[np.ndarray, np.ndarray, float]:
-    """Return (face centre x, face centre y per sampled frame in sample pixels, coverage)."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """Return (face cx, cy, face height per sampled frame in sample px, coverage)."""
     os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
     import cv2
 
     model_path = _ensure_model(cfg)
     if model_path is None:
-        return np.zeros(0), np.zeros(0), 0.0
+        return np.zeros(0), np.zeros(0), np.zeros(0), 0.0
 
     fps = float(cfg.get("render.face_fps", 5))
     min_score = float(cfg.get("render.face_min_score", 0.6))
@@ -117,6 +117,7 @@ def _track(
 
     xs: list[float] = []
     ys: list[float] = []
+    hs: list[float] = []
     prev: float | None = None
 
     for frame in _iter_frames(source, start, duration, fps, sw, sh):
@@ -124,7 +125,7 @@ def _track(
             _, faces = detector.detect(frame)
         except cv2.error:
             faces = None
-        best: tuple[float, float] | None = None
+        best: tuple[float, float, float] | None = None
         best_cost = -1.0
         if faces is not None and len(faces) > 0:
             for face in faces:
@@ -139,19 +140,22 @@ def _track(
                     cost /= 1.0 + 3.0 * abs(cx - prev) / sw
                 if cost > best_cost:
                     best_cost = cost
-                    best = (cx, cy)
+                    best = (cx, cy, h)
         if best is None:
             xs.append(float("nan"))
             ys.append(float("nan"))
+            hs.append(float("nan"))
         else:
             xs.append(best[0])
             ys.append(best[1])
+            hs.append(best[2])
             prev = best[0]
 
     x_arr = np.asarray(xs, dtype=np.float32)
     y_arr = np.asarray(ys, dtype=np.float32)
+    h_arr = np.asarray(hs, dtype=np.float32)
     coverage = float(np.mean(~np.isnan(x_arr))) if x_arr.size else 0.0
-    return x_arr, y_arr, coverage
+    return x_arr, y_arr, h_arr, coverage
 
 
 def _fill_gaps(values: np.ndarray) -> np.ndarray:
@@ -287,7 +291,7 @@ def plan_crop(meta: SourceMeta, clip: Clip, cfg: Config) -> CropPlan:
 
     sw = _even(min(480, src_w))
     sh = _even(src_h * sw / src_w)
-    xs, ys, coverage = _track(Path(meta.path), clip.start, clip.duration, cfg, sw, sh)
+    xs, ys, hs, coverage = _track(Path(meta.path), clip.start, clip.duration, cfg, sw, sh)
 
     min_coverage = float(cfg.get("render.face_min_coverage", 0.35))
     if coverage < min_coverage or xs.size == 0:
@@ -299,6 +303,25 @@ def plan_crop(meta: SourceMeta, clip: Clip, cfg: Config) -> CropPlan:
     window = int(round(smooth_sec * fps))
 
     sx, sy = src_w / sw, src_h / sh
+
+    # Auto-zoom: one constant factor per clip (no breathing), only ever zoom in.
+    zoom = 1.0
+    if bool(cfg.get("render.zoom", True)) and hs.size:
+        valid = hs[~np.isnan(hs)]
+        if valid.size:
+            face_h = float(np.median(valid)) * sy
+            target_h = float(cfg.get("render.zoom_target", 0.33)) * crop_h
+            if face_h > 1 and target_h > 1:
+                zoom = min(
+                    float(cfg.get("render.zoom_max", 1.35)),
+                    max(1.0, target_h / face_h),
+                )
+                if zoom > 1.02:
+                    crop_w = max(2, min(_even(crop_w / zoom), src_w))
+                    crop_h = max(2, min(_even(crop_h / zoom), src_h))
+                else:
+                    zoom = 1.0
+
     cx = _fill_gaps(xs) * sx
     cy = _fill_gaps(ys) * sy
     cx = _median(cx, int(round(0.6 * fps)))
@@ -327,6 +350,6 @@ def plan_crop(meta: SourceMeta, clip: Clip, cfg: Config) -> CropPlan:
 
     log(
         f"  face: {coverage * 100:.0f}% frames, {keyframes} keyframes, "
-        f"crop {crop_w}x{crop_h}"
+        f"crop {crop_w}x{crop_h}, zoom {zoom:.2f}x"
     )
     return CropPlan("face", crop_w, crop_h, x_expr, y_expr)

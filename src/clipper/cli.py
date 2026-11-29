@@ -40,7 +40,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="resume from a stage using cached files",
     )
     parser.add_argument("--keep-source", action="store_true", help="keep the downloaded source")
-    parser.add_argument("--output", help="output directory")
+    parser.add_argument("--output", help="output directory (default: ~/Videos/clipper)")
+    parser.add_argument(
+        "--flat",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="put clips straight into the output dir instead of a per-video subfolder",
+    )
     parser.add_argument("--config", help="path to config.toml")
 
     parser.add_argument("--font", help="subtitle font family (see assets/fonts)")
@@ -48,6 +54,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--reframe",
         choices=["face", "blur", "center"],
         help="vertical framing: follow the face, blurred background, or center crop",
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="show the whole frame on a blurred background (no face crop, no zoom)",
+    )
+    parser.add_argument(
+        "--zoom",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="auto-zoom when the face is small (use --no-zoom to keep the full-height crop)",
     )
     parser.add_argument("--preset", help="x264 preset (veryfast is a good default)")
     parser.add_argument("--crf", type=int, help="x264 quality (lower = better, default 20)")
@@ -67,14 +84,21 @@ def apply_overrides(cfg, args: argparse.Namespace) -> None:
         ("download.max_height", args.max_height),
         ("general.keep_source", True if args.keep_source else None),
         ("general.output_dir", args.output),
+        ("general.flat_output", args.flat),
         ("render.font", args.font),
         ("render.reframe", args.reframe),
+        ("render.zoom", args.zoom),
         ("render.preset", args.preset),
         ("render.crf", args.crf),
     ]
     for key, value in pairs:
         if value is not None:
             cfg.set(key, value)
+
+    if args.full:
+        # Whole frame, letterboxed on a blurred background: no crop, no zoom.
+        cfg.set("render.reframe", "blur")
+        cfg.set("render.zoom", False)
 
     if args.api_key:
         provider = str(cfg.get("select.provider", "groq"))

@@ -10,9 +10,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 DEFAULTS: dict[str, Any] = {
     "general": {
-        "output_dir": "output",
+        "output_dir": "~/Videos/clipper",
         "cache_dir": "cache",
         "keep_source": False,
+        "flat_output": False,
     },
     "download": {
         "format": "bv*[height<=%H][ext=mp4]+ba[ext=m4a]/b[height<=%H][ext=mp4]/bv*[height<=%H]+ba/b[height<=%H]/bv*+ba/b",
@@ -53,6 +54,9 @@ DEFAULTS: dict[str, Any] = {
         "face_min_score": 0.6,
         "face_min_coverage": 0.35,
         "face_sharpen": 0.35,
+        "zoom": True,
+        "zoom_target": 0.33,
+        "zoom_max": 1.35,
         "width": 1080,
         "height": 1920,
         "fps": 30,
