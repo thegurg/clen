@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from .config import Config, log
+from .face import CropPlan
 from .models import Clip, SourceMeta, fmt_time
 
 
@@ -14,28 +15,12 @@ def _esc(path: Path) -> str:
     return s
 
 
-def build_command(
-    source: Path,
-    clip: Clip,
-    ass_path: Path,
-    out_path: Path,
-    cfg: Config,
-    has_audio: bool = True,
-) -> list[str]:
-    width = int(cfg.get("render.width", 1080))
-    height = int(cfg.get("render.height", 1920))
-    fps = int(cfg.get("render.fps", 30))
-    crf = int(cfg.get("render.crf", 20))
-    preset = str(cfg.get("render.preset", "veryfast"))
+def _blur_graph(cfg: Config, ass_path: Path, width: int, height: int) -> str:
     sigma = float(cfg.get("render.blur_sigma", 6))
-    brightness = float(cfg.get("render.background_brightness", -0.08))
+    brightness = float(cfg.get("render.background_brightness", -0.12))
     fonts = cfg.fonts_dir()
-
     bw, bh = max(2, width // 4), max(2, height // 4)
-    duration = max(0.1, clip.duration)
-    fade_out = max(0.0, duration - 0.05)
-
-    video_filter = (
+    return (
         f"[0:v]split=2[bg][fg];"
         f"[bg]scale={bw}:{bh}:force_original_aspect_ratio=increase,"
         f"crop={bw}:{bh},gblur=sigma={sigma},"
@@ -43,8 +28,47 @@ def build_command(
         f"scale={width}:{height}[bgv];"
         f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fgv];"
         f"[bgv][fgv]overlay=(W-w)/2:(H-h)/2[v0];"
-        f"[v0]subtitles=filename={_esc(ass_path)}:fontsdir={_esc(fonts)}[v]"
+        f"[v0]subtitles=filename={_esc(ass_path)}:fontsdir={_esc(cfg.fonts_dir())}[v]"
     )
+
+
+def _crop_graph(cfg: Config, ass_path: Path, plan: CropPlan, width: int, height: int) -> str:
+    sharpen = float(cfg.get("render.face_sharpen", 0.35))
+    chain = (
+        f"[0:v]crop=w={plan.width}:h={plan.height}"
+        f":x='{plan.x_expr}':y='{plan.y_expr}',"
+        f"scale={width}:{height}:flags=lanczos,setsar=1"
+    )
+    if sharpen > 0:
+        chain += f",unsharp=5:5:{sharpen:.2f}:5:5:0"
+    return (
+        f"{chain}[v0];"
+        f"[v0]subtitles=filename={_esc(ass_path)}:fontsdir={_esc(cfg.fonts_dir())}[v]"
+    )
+
+
+def build_command(
+    source: Path,
+    clip: Clip,
+    ass_path: Path,
+    out_path: Path,
+    cfg: Config,
+    has_audio: bool = True,
+    plan: CropPlan | None = None,
+) -> list[str]:
+    width = int(cfg.get("render.width", 1080))
+    height = int(cfg.get("render.height", 1920))
+    fps = int(cfg.get("render.fps", 30))
+    crf = int(cfg.get("render.crf", 20))
+    preset = str(cfg.get("render.preset", "veryfast"))
+
+    if plan is not None and plan.mode in {"face", "center"} and plan.width > 0:
+        video_filter = _crop_graph(cfg, ass_path, plan, width, height)
+    else:
+        video_filter = _blur_graph(cfg, ass_path, width, height)
+
+    duration = max(0.1, clip.duration)
+    fade_out = max(0.0, duration - 0.05)
 
     cmd = [
         "ffmpeg",
@@ -103,6 +127,7 @@ def render_clip(
     cfg: Config,
     index: int,
     total: int,
+    plan: CropPlan | None = None,
 ) -> Path:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = build_command(
@@ -112,10 +137,12 @@ def render_clip(
         out_path,
         cfg,
         has_audio=meta.has_audio,
+        plan=plan,
     )
+    mode = plan.mode if plan else "blur"
     log(
         f"  [{index}/{total}] {fmt_time(clip.start)} → {fmt_time(clip.end)} "
-        f"({clip.duration:.1f}s)  {out_path.name}"
+        f"({clip.duration:.1f}s)  {out_path.name}  [{mode}]"
     )
     result = subprocess.run(cmd, text=True, capture_output=True)
     if result.returncode != 0:

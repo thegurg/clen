@@ -4,7 +4,7 @@ import json
 import time
 from pathlib import Path
 
-from . import llm, subtitles, transcribe
+from . import face, llm, subtitles, transcribe
 from .config import Config, log
 from .download import fetch, local_source, probe
 from .models import Clip, SourceMeta, fmt_time
@@ -160,6 +160,7 @@ def run(
         for idx, clip in enumerate(clips, 1):
             ass_path = work_dir / f"clip_{idx:02d}.ass"
             subtitles.build(transcript.words, clip.start, clip.end, cfg, ass_path)
+            plan = face.plan_crop(meta, clip, cfg)
             render_clip(
                 meta,
                 clip,
@@ -168,6 +169,7 @@ def run(
                 cfg,
                 idx,
                 len(clips),
+                plan=plan,
             )
         _write_notes(out_dir, clips, meta)
 

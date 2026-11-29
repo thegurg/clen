@@ -44,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", help="path to config.toml")
 
     parser.add_argument("--font", help="subtitle font family (see assets/fonts)")
+    parser.add_argument(
+        "--reframe",
+        choices=["face", "blur", "center"],
+        help="vertical framing: follow the face, blurred background, or center crop",
+    )
     parser.add_argument("--preset", help="x264 preset (veryfast is a good default)")
     parser.add_argument("--crf", type=int, help="x264 quality (lower = better, default 20)")
     parser.add_argument("--api-key", help="API key for the selected LLM provider")
@@ -63,6 +68,7 @@ def apply_overrides(cfg, args: argparse.Namespace) -> None:
         ("general.keep_source", True if args.keep_source else None),
         ("general.output_dir", args.output),
         ("render.font", args.font),
+        ("render.reframe", args.reframe),
         ("render.preset", args.preset),
         ("render.crf", args.crf),
     ]

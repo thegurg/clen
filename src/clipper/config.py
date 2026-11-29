@@ -47,6 +47,12 @@ DEFAULTS: dict[str, Any] = {
         },
     },
     "render": {
+        "reframe": "face",
+        "face_fps": 5,
+        "face_smooth": 0.8,
+        "face_min_score": 0.6,
+        "face_min_coverage": 0.35,
+        "face_sharpen": 0.35,
         "width": 1080,
         "height": 1920,
         "fps": 30,
@@ -64,6 +70,7 @@ DEFAULTS: dict[str, Any] = {
         "shadow": 2,
         "margin_v": 300,
         "max_words_per_cue": 3,
+        "max_chars_per_cue": 24,
     },
 }
 

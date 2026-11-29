@@ -38,6 +38,12 @@ model = "qwen3:8b"
 api_key_env = "OLLAMA_API_KEY"
 
 [render]
+reframe = "face"                 # face | blur | center
+face_fps = 5                     # how often to sample frames for detection
+face_smooth = 0.8                # seconds of trajectory smoothing
+face_min_score = 0.6             # face detector confidence
+face_min_coverage = 0.35         # below this share of frames -> blurred background
+face_sharpen = 0.35              # mild unsharp after the 9:16 upscale (0 = off)
 width = 1080
 height = 1920
 fps = 30
@@ -55,3 +61,4 @@ outline = 6
 shadow = 2
 margin_v = 300                   # keeps captions above TikTok/Reels UI
 max_words_per_cue = 3
+max_chars_per_cue = 24

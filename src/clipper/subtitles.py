@@ -23,15 +23,16 @@ def _escape(text: str) -> str:
     return text.replace("{", "(").replace("}", ")").replace("\n", " ")
 
 
-def _group_cues(words: list[Word], max_words: int) -> list[list[Word]]:
+def _group_cues(words: list[Word], max_words: int, max_chars: int = 24) -> list[list[Word]]:
     cues: list[list[Word]] = []
     current: list[Word] = []
     for word in words:
         if current:
             too_many = len(current) >= max_words
+            too_wide = sum(len(w.text) + 1 for w in current) + len(word.text) > max_chars
             long_gap = word.start - current[-1].end > 0.7
             long_cue = word.start - current[0].start > 2.4
-            if too_many or long_gap or long_cue:
+            if too_many or too_wide or long_gap or long_cue:
                 cues.append(current)
                 current = []
         current.append(word)
@@ -56,6 +57,7 @@ def build(words: list[Word], clip_start: float, clip_end: float, cfg: Config, pa
     shadow = int(cfg.get("render.shadow", 2))
     margin_v = int(cfg.get("render.margin_v", 300))
     max_words = int(cfg.get("render.max_words_per_cue", 3))
+    max_chars = int(cfg.get("render.max_chars_per_cue", 24))
 
     duration = max(0.1, clip_end - clip_start)
     relative: list[Word] = []
@@ -69,7 +71,7 @@ def build(words: list[Word], clip_start: float, clip_end: float, cfg: Config, pa
         relative.append(Word(start=start, end=end, text=word.text.strip()))
     relative.sort(key=lambda w: w.start)
 
-    cues = _group_cues(relative, max_words)
+    cues = _group_cues(relative, max_words, max_chars)
 
     header = [
         "[Script Info]",
@@ -77,7 +79,7 @@ def build(words: list[Word], clip_start: float, clip_end: float, cfg: Config, pa
         "ScriptType: v4.00+",
         f"PlayResX: {width}",
         f"PlayResY: {height}",
-        "WrapStyle: 2",
+        "WrapStyle: 0",
         "ScaledBorderAndShadow: yes",
         "YCbCr Matrix: TV.709",
         "",
