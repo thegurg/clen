@@ -65,7 +65,7 @@ def _model(model_name: str, compute_type: str):
     return model
 
 
-def transcribe(source: Path, cfg: Config) -> Transcript:
+def transcribe(source: Path, cfg: Config, allow_empty: bool = False) -> Transcript:
     model_name = str(cfg.get("transcribe.model", "small.en"))
     compute_type = str(cfg.get("transcribe.compute_type", "int8"))
     language = str(cfg.get("transcribe.language", "en") or "en")
@@ -118,7 +118,15 @@ def transcribe(source: Path, cfg: Config) -> Transcript:
         sys.stderr.flush()
 
     if not words:
-        raise RuntimeError("no speech detected — the video may be music-only or silent")
+        if not allow_empty:
+            raise RuntimeError("no speech detected — the video may be music-only or silent")
+        log("  no speech detected — keeping an empty transcript for audio-only selection")
+        return Transcript(
+            language=str(getattr(info, "language", language) or language),
+            duration=duration,
+            words=[],
+            text="",
+        )
 
     words.sort(key=lambda w: w.start)
     transcript = Transcript(

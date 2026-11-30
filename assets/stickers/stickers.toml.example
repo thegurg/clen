@@ -1,0 +1,15 @@
+# Copy to stickers.toml and edit. Only files listed here will be used.
+# Without this manifest every PNG in the folder is picked automatically.
+
+[[sticker]]
+id = "example"
+file = "example.png"
+slot = "top-left"
+scale = 0.18
+opacity = 1.0
+start = 0.0
+end = 0.0
+fade = 0.25
+weight = 1.0
+link = ""
+disclosure = "Ad"

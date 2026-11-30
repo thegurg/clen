@@ -22,6 +22,7 @@ vad = true
 
 [select]
 provider = "heuristic"       # heuristic | groq | ollama
+profile = "talk"             # talk | gameplay
 clips = 3
 min_sec = 30
 max_sec = 60
@@ -57,6 +58,20 @@ split_dir = "assets/split"       # folder with loop videos (mp4/webm/mov)
 split_file = ""                  # or one specific file; overrides split_dir
 split_fit = "cover"              # cover (crop to fill) | contain (letterbox)
 split_brightness = 0.0           # e.g. -0.1 to dim the second video
+
+# Sponsor sticker overlay (PNG). Off by default.
+stickers = false                 # true = use assets/stickers (or --stickers)
+stickers_dir = "assets/stickers"
+sticker_file = ""                # one specific PNG; overrides stickers_dir
+sticker_slot = "top-left"        # top-left | top-right | bottom-left | bottom-right
+sticker_scale = 0.18             # sticker width as a share of the frame
+sticker_opacity = 1.0
+sticker_start = 0.0              # seconds inside the clip; 0 = from the start
+sticker_end = 0.0                # 0 = until the end of the clip
+sticker_fade = 0.25
+sticker_margin = 48              # side/top margin in pixels
+sticker_margin_bottom = 260      # keeps bottom slots above phone UI
+sticker_disclosure = "Ad"        # written to clips.txt as a reminder
 width = 1080
 height = 1920
 fps = 30

@@ -6,3 +6,6 @@ output/
 .env
 assets/split/*
 !assets/split/README.md
+assets/stickers/*
+!assets/stickers/README.md
+!assets/stickers/stickers.toml.example

@@ -4,11 +4,12 @@ import json
 import time
 from pathlib import Path
 
-from . import face, layout as layout_mod, llm, split as split_mod, subtitles, transcribe
+from . import face, layout as layout_mod, llm, split as split_mod, stickers as stickers_mod, subtitles, transcribe
 from .config import Config, log
 from .download import fetch, local_source, probe
-from .models import Clip, SourceMeta, fmt_time
+from .models import Clip, SourceMeta, Transcript, fmt_time
 from .render import render_clip
+from .stickers import Sticker
 from .util import ClipperError, media_info, slugify
 
 STAGES = ["download", "transcribe", "select", "render"]
@@ -53,7 +54,14 @@ def _print_clips(clips: list[Clip], meta: SourceMeta) -> None:
         log("")
 
 
-def _write_notes(out_dir: Path, clips: list[Clip], meta: SourceMeta, prefix: str = "") -> None:
+def _write_notes(
+    out_dir: Path,
+    clips: list[Clip],
+    meta: SourceMeta,
+    prefix: str = "",
+    sponsors: dict[int, Sticker] | None = None,
+) -> None:
+    sponsors = sponsors or {}
     lines = [f"SOURCE: {meta.title}", f"URL: {meta.url or meta.path}", ""]
     for idx, clip in enumerate(clips, 1):
         lines += [
@@ -62,8 +70,15 @@ def _write_notes(out_dir: Path, clips: list[Clip], meta: SourceMeta, prefix: str
             f"title: {clip.title}",
             f"caption: {clip.caption}",
             f"hashtags: {' '.join(clip.hashtags)}",
-            "",
         ]
+        sponsor = sponsors.get(idx)
+        if sponsor is not None:
+            lines.append(f"sponsor: {sponsor.id}")
+            if sponsor.link:
+                lines.append(f"link: {sponsor.link}")
+            if sponsor.disclosure:
+                lines.append(f"disclosure: {sponsor.disclosure}")
+        lines.append("")
     (out_dir / f"{prefix}clips.txt").write_text("\n".join(lines), encoding="utf-8")
     _save_json(
         out_dir / f"{prefix}clips.json",
@@ -122,14 +137,28 @@ def run(
     _save_json(work_dir / "meta.json", meta.to_dict())
 
     # ── transcript ───────────────────────────────────────────────────────
+    profile = str(cfg.get("select.profile", "talk")).lower()
+    allow_silent = profile == "gameplay"
     transcript_path = work_dir / "transcript.json"
     if stage_idx <= 1:
-        transcript = transcribe.transcribe(source, cfg)
+        if not meta.has_audio:
+            if not allow_silent:
+                raise ClipperError(
+                    "source has no audio track — use --profile gameplay to cut silently"
+                )
+            log("  no audio track — clips will be spread evenly")
+            transcript = Transcript(language="en", duration=meta.duration, words=[])
+        else:
+            transcript = transcribe.transcribe(source, cfg, allow_empty=allow_silent)
+            if not transcript.duration:
+                transcript.duration = meta.duration
         transcribe.save(transcript, transcript_path)
     else:
         if not transcript_path.is_file():
             raise ClipperError(f"no cached transcript at {transcript_path} — run without --from first")
         transcript = transcribe.load(transcript_path)
+        if not transcript.duration and meta.duration:
+            transcript.duration = meta.duration
         log(f"▸ transcript: {len(transcript.words)} words")
 
     # ── clip selection ───────────────────────────────────────────────────
@@ -158,17 +187,31 @@ def run(
         out_dir = output_root / slug
         prefix = ""
     out_dir.mkdir(parents=True, exist_ok=True)
+    sponsors: dict[int, Sticker] = {}
 
     if dry_run:
-        _write_notes(out_dir, clips, meta, prefix)
+        layout_on = str(cfg.get("render.layout", "single")).lower() == "split"
+        preview_layout = layout_mod.compute(cfg, layout_on)
+        last_sticker = None
+        for idx in range(1, len(clips) + 1):
+            sticker = stickers_mod.pick(cfg, idx, preview_layout, exclude=last_sticker)
+            if sticker is not None:
+                sponsors[idx] = sticker
+                last_sticker = sticker.id
+        _write_notes(out_dir, clips, meta, prefix, sponsors=sponsors)
         log(f"dry run: no render. notes → {out_dir / f'{prefix}clips.txt'}")
         return 0
 
     if stage_idx <= 3:
         log("▸ rendering")
+        last_sticker = None
         for idx, clip in enumerate(clips, 1):
             split_src = split_mod.pick(cfg, idx, clip.duration)
             lay = layout_mod.compute(cfg, split_src is not None)
+            sticker = stickers_mod.pick(cfg, idx, lay, exclude=last_sticker)
+            if sticker is not None:
+                sponsors[idx] = sticker
+                last_sticker = sticker.id
             ass_path = work_dir / f"clip_{idx:02d}.ass"
             base_margin = int(cfg.get("render.margin_v", 300))
             subtitles.build(
@@ -191,8 +234,9 @@ def run(
                 plan=plan,
                 split=split_src,
                 layout=lay,
+                sticker=sticker,
             )
-        _write_notes(out_dir, clips, meta, prefix)
+        _write_notes(out_dir, clips, meta, prefix, sponsors=sponsors)
 
     if not bool(cfg.get("general.keep_source", False)) and not meta.local:
         try:

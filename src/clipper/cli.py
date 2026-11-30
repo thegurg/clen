@@ -27,6 +27,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["heuristic", "groq", "ollama"],
         help="how to pick moments (default: heuristic)",
     )
+    parser.add_argument(
+        "--profile",
+        choices=["talk", "gameplay"],
+        help="moment profile: talking-head/hooks or gameplay/action peaks",
+    )
     parser.add_argument("--model", help="whisper model, e.g. small.en / medium.en")
     parser.add_argument("--language", help="source language code, or 'auto'")
     parser.add_argument("--max-height", type=int, help="cap download height, e.g. 720")
@@ -94,6 +99,19 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         help="darken the second video, e.g. -0.1 (default: 0)",
     )
+    parser.add_argument(
+        "--stickers",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="overlay a sponsor sticker from assets/stickers (default: off)",
+    )
+    parser.add_argument("--sticker", help="one specific PNG sticker; implies --stickers")
+    parser.add_argument("--stickers-dir", help="folder with sticker PNGs (default: assets/stickers)")
+    parser.add_argument(
+        "--sticker-slot",
+        choices=["top-left", "top-right", "bottom-left", "bottom-right"],
+        help="where the sticker sits (default: top-left)",
+    )
     parser.add_argument("--preset", help="x264 preset (veryfast is a good default)")
     parser.add_argument("--crf", type=int, help="x264 quality (lower = better, default 20)")
     parser.add_argument("--api-key", help="API key for the selected LLM provider")
@@ -113,6 +131,7 @@ def apply_overrides(cfg, args: argparse.Namespace) -> None:
         ("select.min_sec", args.min),
         ("select.max_sec", args.max),
         ("select.provider", args.provider),
+        ("select.profile", args.profile),
         ("transcribe.model", args.model),
         ("transcribe.language", args.language),
         ("download.max_height", args.max_height),
@@ -129,12 +148,20 @@ def apply_overrides(cfg, args: argparse.Namespace) -> None:
         ("render.split_position", args.split_position),
         ("render.split_fit", args.split_fit),
         ("render.split_brightness", args.split_brightness),
+        ("render.stickers", args.stickers),
+        ("render.sticker_file", args.sticker),
+        ("render.stickers_dir", args.stickers_dir),
+        ("render.sticker_slot", args.sticker_slot),
         ("render.preset", args.preset),
         ("render.crf", args.crf),
     ]
     for key, value in pairs:
         if value is not None:
             cfg.set(key, value)
+
+    if args.sticker:
+        # A specific file is only useful if the overlay is enabled.
+        cfg.set("render.stickers", True)
 
     if args.full:
         # Whole frame, letterboxed on a blurred background: no crop, no zoom.

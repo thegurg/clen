@@ -25,6 +25,25 @@ Each item:
  "title": "<max 60 chars, English>", "caption": "<max 140 chars, English>",
  "hashtags": ["#tag", ...], "score": <0..1>}"""
 
+GAMEPLAY_PROMPT = """You are a short-form video editor working on gameplay, streams, and
+reaction footage. You get a timestamped transcript and must pick the moments
+most likely to go viral as vertical shorts.
+
+Rules:
+- Prefer action peaks, loud reactions, shouting, laughter, clutch plays, funny
+  fails, sudden wins/losses, and self-contained surprises.
+- Treat transcript lines with heavy punctuation, short exclamations, or abrupt
+  topic changes as likely action/reaction beats.
+- Avoid calm inventory/menu screens, intros, outros, sponsor reads, and
+  mid-sentence starts.
+- Respect the requested duration range.
+- Return ONLY a JSON array, no prose, no markdown fences.
+
+Each item:
+{"start": <seconds>, "end": <seconds>, "hook": "<max 60 chars, English>",
+ "title": "<max 60 chars, English>", "caption": "<max 140 chars, English>",
+ "hashtags": ["#tag", ...], "score": <0..1>}"""
+
 
 def _transcript_lines(words: list[Word], start_idx: int, end_idx: int) -> str:
     lines: list[str] = []
@@ -169,11 +188,14 @@ def _llm_select(transcript: Transcript, cfg: Config, provider: str) -> list[Clip
     min_sec = float(cfg.get("select.min_sec", 30))
     max_sec = float(cfg.get("select.max_sec", 60))
     want = int(cfg.get("select.clips", 3))
+    profile = str(cfg.get("select.profile", "talk")).lower()
+    system_prompt = GAMEPLAY_PROMPT if profile == "gameplay" else SYSTEM_PROMPT
 
     all_items: list[dict] = []
     for chunk_start, chunk_end in _chunks(transcript.words):
         body = _transcript_lines(transcript.words, chunk_start, chunk_end)
         user = (
+            f"Profile: {profile}.\n"
             f"Duration range: {min_sec:.0f}-{max_sec:.0f} seconds.\n"
             f"Pick the best {want} moments. Transcript:\n\n{body}"
         )
@@ -182,7 +204,7 @@ def _llm_select(transcript: Transcript, cfg: Config, provider: str) -> list[Clip
             "temperature": 0.4,
             "max_tokens": 2500,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user},
             ],
         }
@@ -203,6 +225,11 @@ def _llm_select(transcript: Transcript, cfg: Config, provider: str) -> list[Clip
 def select(transcript: Transcript, cfg: Config, source: Path | None = None) -> list[Clip]:
     provider = str(cfg.get("select.provider", "heuristic")).lower()
     if provider in {"heuristic", "none", "off"}:
+        return heuristics.select(transcript, cfg, source)
+
+    if not transcript.words:
+        # Nothing for the model to read; audio energy is the only signal left.
+        log(f"  no speech — using audio heuristics instead of {provider}")
         return heuristics.select(transcript, cfg, source)
 
     try:

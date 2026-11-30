@@ -8,6 +8,7 @@ from .face import CropPlan
 from .layout import Layout
 from .models import Clip, SourceMeta, fmt_time
 from .split import SplitSource
+from .stickers import Sticker, resolve_slot
 
 
 def _esc(path: Path) -> str:
@@ -83,6 +84,52 @@ def _main_chain(cfg: Config, plan: CropPlan | None, width: int, height: int) -> 
     return _blur_chain(cfg, width, height)
 
 
+def _sticker_chain(
+    cfg: Config,
+    sticker: Sticker,
+    in_label: str,
+    out_label: str,
+    duration: float,
+    input_idx: int,
+    layout: Layout,
+) -> str:
+    width = layout.width
+    fps = int(cfg.get("render.fps", 30))
+    side = int(cfg.get("render.sticker_margin", 48))
+    bottom = int(cfg.get("render.sticker_margin_bottom", 260))
+    px = max(32, int(round(width * sticker.scale)))
+
+    start = max(0.0, sticker.start)
+    end = duration if sticker.end <= start else min(duration, sticker.end)
+    start = min(start, max(0.0, end - 0.1))
+    fade = max(0.0, min(sticker.fade, max(0.0, (end - start) / 2)))
+
+    chain = [f"[{input_idx}:v]fps={fps},format=rgba,scale={px}:-1"]
+    if sticker.opacity < 1.0:
+        chain.append(f"colorchannelmixer=aa={sticker.opacity:.3f}")
+    if fade > 0:
+        chain.append(f"fade=t=in:st={start:.3f}:d={fade:.3f}:alpha=1")
+        chain.append(f"fade=t=out:st={end - fade:.3f}:d={fade:.3f}:alpha=1")
+    chain.append("setsar=1[stk]")
+
+    slot = resolve_slot(sticker, layout)
+    if slot == "top-right":
+        x, y = f"W-w-{side}", f"{side}"
+    elif slot == "bottom-left":
+        x, y = f"{side}", f"H-h-{bottom}"
+    elif slot == "bottom-right":
+        x, y = f"W-w-{side}", f"H-h-{bottom}"
+    else:
+        x, y = f"{side}", f"{side}"
+
+    pre = ",".join(chain)
+    overlay = (
+        f"[{in_label}][stk]overlay=x={x}:y={y}:"
+        f"enable='between(t,{start:.3f},{end:.3f})'[{out_label}]"
+    )
+    return f"{pre};{overlay}"
+
+
 def build_command(
     source: Path,
     clip: Clip,
@@ -93,6 +140,7 @@ def build_command(
     plan: CropPlan | None = None,
     split: SplitSource | None = None,
     layout: Layout | None = None,
+    sticker: Sticker | None = None,
 ) -> list[str]:
     width = layout.width if layout else int(cfg.get("render.width", 1080))
     height = layout.height if layout else int(cfg.get("render.height", 1920))
@@ -100,22 +148,44 @@ def build_command(
     crf = int(cfg.get("render.crf", 20))
     preset = str(cfg.get("render.preset", "veryfast"))
 
-    split_active = split is not None and layout is not None and layout.split
-    if split_active:
-        assert layout is not None
-        main = _main_chain(cfg, plan, width, layout.main_height)
-        second = _second_chain(cfg, width, layout.second_height)
-        if layout.position == "top":
-            stack = "[s0][v0]vstack=inputs=2[v1]"
-        else:
-            stack = "[v0][s0]vstack=inputs=2[v1]"
-        video_filter = f"{main};{second};{stack};{_subs(cfg, ass_path, 'v1')}"
-    else:
-        main = _main_chain(cfg, plan, width, height)
-        video_filter = f"{main};{_subs(cfg, ass_path, 'v0')}"
-
     duration = max(0.1, clip.duration)
     fade_out = max(0.0, duration - 0.05)
+    single_layout = Layout(width, height, height, 0, "bottom", False)
+
+    split_active = split is not None and layout is not None and layout.split
+    parts: list[str] = []
+    if split_active:
+        assert layout is not None
+        parts += [
+            _main_chain(cfg, plan, width, layout.main_height),
+            _second_chain(cfg, width, layout.second_height),
+        ]
+        if layout.position == "top":
+            parts.append("[s0][v0]vstack=inputs=2[v1]")
+        else:
+            parts.append("[v0][s0]vstack=inputs=2[v1]")
+        base = "v1"
+    else:
+        parts.append(_main_chain(cfg, plan, width, height))
+        base = "v0"
+
+    if sticker is not None:
+        input_idx = 2 if split_active else 1
+        parts.append(
+            _sticker_chain(
+                cfg,
+                sticker,
+                base,
+                "vs",
+                duration,
+                input_idx,
+                layout or single_layout,
+            )
+        )
+        base = "vs"
+
+    parts.append(_subs(cfg, ass_path, base))
+    video_filter = ";".join(parts)
 
     cmd = [
         "ffmpeg",
@@ -141,6 +211,9 @@ def build_command(
             "-i",
             str(split.path),
         ]
+
+    if sticker is not None:
+        cmd += ["-loop", "1", "-framerate", str(fps), "-i", str(sticker.path)]
 
     cmd += ["-filter_complex", video_filter, "-map", "[v]"]
 
@@ -188,6 +261,7 @@ def render_clip(
     plan: CropPlan | None = None,
     split: SplitSource | None = None,
     layout: Layout | None = None,
+    sticker: Sticker | None = None,
 ) -> Path:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     cmd = build_command(
@@ -200,10 +274,13 @@ def render_clip(
         plan=plan,
         split=split,
         layout=layout,
+        sticker=sticker,
     )
     mode = plan.mode if plan else "blur"
     if split is not None and layout is not None and layout.split:
         mode += f"+split({layout.position})"
+    if sticker is not None:
+        mode += f"+sticker({sticker.id})"
     log(
         f"  [{index}/{total}] {fmt_time(clip.start)} → {fmt_time(clip.end)} "
         f"({clip.duration:.1f}s)  {out_path.name}  [{mode}]"

@@ -7,8 +7,10 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import Config
-from .models import Clip, Transcript, Word
+import numpy as np
+
+from .config import Config, log
+from .models import Clip, Transcript, Word, fmt_time
 
 HOOK_WORDS = {
     "why", "how", "secret", "mistake", "never", "always", "actually", "because",
@@ -37,6 +39,33 @@ STOPWORDS = {
 }
 
 PUNCT = ".,!?;:\"'“”‘’()[]—–-…"
+
+# Weight sets per selection profile. "talk" is the original, tuned for
+# interviews/talking heads; "gameplay" leans on loudness and audio dynamics.
+PROFILE_WEIGHTS: dict[str, dict[str, float]] = {
+    "talk": {
+        "density": 0.22,
+        "wps": 0.18,
+        "hook": 0.18,
+        "open": 0.12,
+        "question": 0.05,
+        "numbers": 0.05,
+        "unique": 0.08,
+        "energy": 0.12,
+    },
+    "gameplay": {
+        "density": 0.05,
+        "wps": 0.04,
+        "hook": 0.12,
+        "open": 0.03,
+        "question": 0.01,
+        "numbers": 0.02,
+        "unique": 0.05,
+        "energy_mean": 0.18,
+        "energy_std": 0.22,
+        "energy_peak": 0.28,
+    },
+}
 
 
 @dataclass
@@ -67,8 +96,6 @@ def audio_energy(source: Path, sr: int = 8000, hop: float = 0.1) -> tuple[object
 
     Cheap: decodes mono 8 kHz s16le and averages in 100 ms buckets.
     """
-    import numpy as np
-
     proc = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(source), "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
         capture_output=True,
@@ -90,15 +117,15 @@ def audio_energy(source: Path, sr: int = 8000, hop: float = 0.1) -> tuple[object
     return rms.astype(np.float32), int(1.0 / hop)
 
 
-def _energy_stats(energy, start: float, end: float) -> tuple[float, float]:
+def _energy_stats(energy, start: float, end: float) -> tuple[float, float, float]:
     if energy is None or len(energy) == 0:
-        return 0.0, 0.0
+        return 0.0, 0.0, 0.0
     a = max(0, int(start * 10))
     b = min(len(energy), int(end * 10))
     if b <= a:
-        return 0.0, 0.0
+        return 0.0, 0.0, 0.0
     seg = energy[a:b]
-    return float(seg.mean()), float(seg.std())
+    return float(seg.mean()), float(seg.std()), float(np.percentile(seg, 95))
 
 
 def _sentence_maps(words: list[Word]) -> tuple[set[int], set[int]]:
@@ -157,7 +184,14 @@ def _open_score(words: list[Word], i: int, j: int) -> float:
     return max(0.0, min(1.0, score))
 
 
-def _score(words: list[Word], i: int, j: int, energy, total_duration: float = 0.0) -> tuple[float, str]:
+def _score(
+    words: list[Word],
+    i: int,
+    j: int,
+    energy,
+    total_duration: float = 0.0,
+    profile: str = "talk",
+) -> tuple[float, str]:
     chunk = words[i : j + 1]
     span = chunk[-1].end - chunk[0].start
     if span <= 0.2:
@@ -183,37 +217,168 @@ def _score(words: list[Word], i: int, j: int, energy, total_duration: float = 0.
     unique = len({w for w in lowered if w}) / max(len(chunk), 1)
     s_unique = min(unique / 0.72, 1.0)
 
-    mean_e, std_e = _energy_stats(energy, chunk[0].start, chunk[-1].end)
-    s_energy = max(0.0, min(1.0, 0.55 * mean_e + 1.6 * std_e))
-
-    weights = {
-        "density": 0.22,
-        "wps": 0.18,
-        "hook": 0.18,
-        "open": 0.12,
-        "question": 0.05,
-        "numbers": 0.05,
-        "unique": 0.08,
-        "energy": 0.12,
-    }
+    mean_e, std_e, peak_e = _energy_stats(energy, chunk[0].start, chunk[-1].end)
     s_open = _open_score(words, i, j)
-    total = (
-        weights["density"] * s_density
-        + weights["wps"] * s_wps
-        + weights["hook"] * s_hook
-        + weights["open"] * s_open
-        + weights["question"] * s_question
-        + weights["numbers"] * s_numbers
-        + weights["unique"] * s_unique
-        + weights["energy"] * s_energy
-    )
-    reason = f"{wps:.1f} w/s · {hooks} hooks · open {s_open:.2f} · energy {s_energy:.2f}"
+
+    weights = PROFILE_WEIGHTS.get(profile, PROFILE_WEIGHTS["talk"])
+    if profile == "gameplay":
+        s_mean = min(1.0, mean_e / 1.2)
+        s_std = min(1.0, std_e / 0.8)
+        s_peak = min(1.0, peak_e / 1.8)
+        total = (
+            weights["density"] * s_density
+            + weights["wps"] * s_wps
+            + weights["hook"] * s_hook
+            + weights["open"] * s_open
+            + weights["question"] * s_question
+            + weights["numbers"] * s_numbers
+            + weights["unique"] * s_unique
+            + weights["energy_mean"] * s_mean
+            + weights["energy_std"] * s_std
+            + weights["energy_peak"] * s_peak
+        )
+        reason = f"{wps:.1f} w/s · {hooks} hooks · peak {peak_e:.2f} · dyn {std_e:.2f}"
+    else:
+        s_energy = max(0.0, min(1.0, 0.55 * mean_e + 1.6 * std_e))
+        total = (
+            weights["density"] * s_density
+            + weights["wps"] * s_wps
+            + weights["hook"] * s_hook
+            + weights["open"] * s_open
+            + weights["question"] * s_question
+            + weights["numbers"] * s_numbers
+            + weights["unique"] * s_unique
+            + weights["energy"] * s_energy
+        )
+        reason = f"{wps:.1f} w/s · {hooks} hooks · open {s_open:.2f} · energy {s_energy:.2f}"
+
     if total_duration and (
         chunk[0].start < total_duration * 0.03 or chunk[-1].end > total_duration * 0.97
     ):
         total *= 0.93
         reason += " · edge"
     return total, reason
+
+
+def _dedupe(candidates: list[Candidate], want: int, max_overlap: float = 0.2) -> list[Candidate]:
+    candidates.sort(key=lambda c: c.score, reverse=True)
+    chosen: list[Candidate] = []
+    for cand in candidates:
+        if len(chosen) >= want:
+            break
+        if any(_overlap(cand.start, cand.end, c.start, c.end) > max_overlap for c in chosen):
+            continue
+        chosen.append(cand)
+    chosen.sort(key=lambda c: c.start)
+    return chosen
+
+
+def _energy_candidates(
+    energy,
+    duration: float,
+    min_sec: float,
+    max_sec: float,
+    step: float,
+) -> list[Candidate]:
+    if energy is None or len(energy) == 0 or duration <= 0:
+        return []
+
+    weights = PROFILE_WEIGHTS["gameplay"]
+    scale = weights["energy_mean"] + weights["energy_std"] + weights["energy_peak"]
+    candidates: list[Candidate] = []
+    start = 0.0
+    while start + min_sec <= duration + 1e-6:
+        end = min(duration, start + max_sec)
+        mean_e, std_e, peak_e = _energy_stats(energy, start, end)
+        s_mean = min(1.0, mean_e / 1.2)
+        s_std = min(1.0, std_e / 0.8)
+        s_peak = min(1.0, peak_e / 1.8)
+        score = (
+            weights["energy_mean"] * s_mean
+            + weights["energy_std"] * s_std
+            + weights["energy_peak"] * s_peak
+        ) / scale
+        reason = f"action · peak {peak_e:.2f} · dyn {std_e:.2f} · loud {mean_e:.2f}"
+        if start < duration * 0.03 or end > duration * 0.97:
+            score *= 0.93
+            reason += " · edge"
+        candidates.append(
+            Candidate(i=0, j=0, start=start, end=end, score=score, reason=reason, text="")
+        )
+        start += step
+    return candidates
+
+
+def _energy_only(
+    energy,
+    duration: float,
+    min_sec: float,
+    max_sec: float,
+    step: float,
+    want: int,
+) -> list[Clip]:
+    """Pick loud, dynamic windows when there is no usable speech.
+
+    Used by the gameplay profile on no-commentary footage: the transcript is
+    empty, so loudness peaks and short-term dynamics are the only signal.
+    """
+    candidates = _energy_candidates(energy, duration, min_sec, max_sec, step)
+    if not candidates:
+        return _uniform(duration, min_sec, max_sec, want)
+    # Highlights should not reuse the same action beat in two clips.
+    return _clips_from(_dedupe(candidates, want, max_overlap=0.05))
+
+
+def _uniform(duration: float, min_sec: float, max_sec: float, want: int) -> list[Clip]:
+    """Last resort: spread clips evenly across the runtime."""
+    if duration < min_sec:
+        raise RuntimeError(
+            f"video is {duration:.0f}s long, shorter than min_sec={min_sec:.0f}"
+        )
+    length = min(max_sec, max(min_sec, duration / max(want, 1)))
+    clips: list[Clip] = []
+    for idx in range(want):
+        start = (duration - length) * idx / max(want - 1, 1)
+        clips.append(
+            Clip(
+                start=round(start, 2),
+                end=round(min(duration, start + length), 2),
+                text="",
+                title=f"Highlight {idx + 1}",
+                caption="",
+                hashtags=["#gameplay", "#shorts"],
+                score=0.0,
+                reason="evenly spaced (no audio signal)",
+            )
+        )
+    return clips
+
+
+def _clips_from(chosen: list[Candidate]) -> list[Clip]:
+    clips: list[Clip] = []
+    for c in chosen:
+        if c.text:
+            title = _title_from(c.text)
+            caption = _caption_from(c.text)
+            tags = _hashtags_from(c.text)
+        else:
+            tag = fmt_time(c.start)
+            title = f"Action at {tag}"
+            caption = f"Highlight from {tag}"
+            tags = ["#gameplay", "#shorts"]
+        clips.append(
+            Clip(
+                start=round(c.start, 2),
+                end=round(c.end, 2),
+                text=re.sub(r"\s+", " ", c.text).strip(),
+                title=title,
+                caption=caption,
+                hashtags=tags,
+                score=round(c.score, 4),
+                reason=c.reason,
+            )
+        )
+    return clips
 
 
 def _overlap(a_start: float, a_end: float, b_start: float, b_end: float) -> float:
@@ -296,8 +461,9 @@ def _hashtags_from(text: str, limit: int = 4) -> list[str]:
 
 def select(transcript: Transcript, cfg: Config, source: Path | None = None) -> list[Clip]:
     words = transcript.words
-    if len(words) < 20:
-        raise RuntimeError("not enough speech to cut anything meaningful")
+    profile = str(cfg.get("select.profile", "talk")).lower()
+    if profile not in PROFILE_WEIGHTS:
+        profile = "talk"
 
     min_sec = float(cfg.get("select.min_sec", 30))
     max_sec = float(cfg.get("select.max_sec", 60))
@@ -316,11 +482,31 @@ def select(transcript: Transcript, cfg: Config, source: Path | None = None) -> l
         except Exception:
             energy = None
 
+    if profile == "gameplay" and len(words) < 6:
+        # No commentary (or almost none): rank by audio instead of speech.
+        log("  no speech — ranking windows by audio energy")
+        return _energy_only(
+            energy,
+            transcript.duration,
+            min_sec,
+            max_sec,
+            step,
+            want,
+        )
+
+    min_words = 6 if profile == "gameplay" else 20
+    if len(words) < min_words:
+        raise RuntimeError("not enough speech to cut anything meaningful")
+
     starts, ends = _sentence_maps(words)
-    anchors = sorted(starts)
-    if len(anchors) < 8:
-        # Punctuation is unreliable (music, heavy accents) — fall back to every word.
+    if profile == "gameplay":
+        # Action does not wait for sentence boundaries; scan every word.
         anchors = list(range(len(words)))
+    else:
+        anchors = sorted(starts)
+        if len(anchors) < 8:
+            # Punctuation is unreliable (music, heavy accents) — fall back to every word.
+            anchors = list(range(len(words)))
 
     candidates: list[Candidate] = []
     next_allowed = 0.0
@@ -332,15 +518,22 @@ def select(transcript: Transcript, cfg: Config, source: Path | None = None) -> l
         j = si
         while j + 1 < len(words) and words[j + 1].end - start <= max_sec:
             j += 1
-        sj = _snap_end(words, j, ends, start + max_sec)
+        if profile == "gameplay":
+            # Keep the full action window instead of trimming to a sentence end.
+            sj = j
+        else:
+            sj = _snap_end(words, j, ends, start + max_sec)
         while sj > si and words[sj].end - start > max_sec:
             sj -= 1
 
         duration = words[sj].end - words[si].start
+        min_text = 10 if profile == "gameplay" else 40
         if duration >= min_sec:
-            score, reason = _score(words, si, sj, energy, transcript.duration)
+            score, reason = _score(
+                words, si, sj, energy, transcript.duration, profile=profile
+            )
             text = " ".join(w.text for w in words[si : sj + 1])
-            if len(text) >= 40:
+            if len(text) >= min_text:
                 candidates.append(
                     Candidate(
                         i=si,
@@ -355,32 +548,16 @@ def select(transcript: Transcript, cfg: Config, source: Path | None = None) -> l
 
         next_allowed = start + step
 
+    if profile == "gameplay":
+        # Word anchors only cover commentary; loud action can happen in silence.
+        candidates.extend(
+            _energy_candidates(energy, transcript.duration, min_sec, max_sec, step)
+        )
+
     if not candidates:
         raise RuntimeError(
             "no candidate windows found — try lowering min_sec or raising max_sec"
         )
 
-    candidates.sort(key=lambda c: c.score, reverse=True)
-    chosen: list[Candidate] = []
-    for cand in candidates:
-        if len(chosen) >= want:
-            break
-        if any(_overlap(cand.start, cand.end, c.start, c.end) > 0.2 for c in chosen):
-            continue
-        chosen.append(cand)
-
-    chosen.sort(key=lambda c: c.start)
-    clips = [
-        Clip(
-            start=round(c.start, 2),
-            end=round(c.end, 2),
-            text=re.sub(r"\s+", " ", c.text).strip(),
-            title=_title_from(c.text),
-            caption=_caption_from(c.text),
-            hashtags=_hashtags_from(c.text),
-            score=round(c.score, 4),
-            reason=c.reason,
-        )
-        for c in chosen
-    ]
-    return clips
+    max_overlap = 0.05 if profile == "gameplay" else 0.2
+    return _clips_from(_dedupe(candidates, want, max_overlap=max_overlap))
