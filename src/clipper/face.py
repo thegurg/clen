@@ -265,7 +265,13 @@ def _center_plan(crop_w: int, crop_h: int, src_w: int, src_h: int, mode: str) ->
     return CropPlan(mode, crop_w, crop_h, f"{x:.1f}", f"{y:.1f}")
 
 
-def plan_crop(meta: SourceMeta, clip: Clip, cfg: Config) -> CropPlan:
+def plan_crop(
+    meta: SourceMeta,
+    clip: Clip,
+    cfg: Config,
+    target_width: int | None = None,
+    target_height: int | None = None,
+) -> CropPlan:
     mode = str(cfg.get("render.reframe", "face")).lower()
     src_w, src_h = int(meta.width or 0), int(meta.height or 0)
     if src_w <= 0 or src_h <= 0:
@@ -274,7 +280,9 @@ def plan_crop(meta: SourceMeta, clip: Clip, cfg: Config) -> CropPlan:
     if src_w <= 0 or src_h <= 0:
         return CropPlan("blur", 0, 0, "0", "0")
 
-    target_ar = float(cfg.get("render.width", 1080)) / float(cfg.get("render.height", 1920))
+    target_w = int(target_width or cfg.get("render.width", 1080))
+    target_h = int(target_height or cfg.get("render.height", 1920))
+    target_ar = target_w / target_h
     if src_w / src_h > target_ar:
         crop_h = src_h
         crop_w = _even(src_h * target_ar)

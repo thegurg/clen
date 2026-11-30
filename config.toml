@@ -48,6 +48,15 @@ face_sharpen = 0.35              # mild unsharp after the 9:16 upscale (0 = off)
 zoom = true                      # auto-zoom when the face is small
 zoom_target = 0.33               # desired face height as a share of the frame
 zoom_max = 1.35                  # cap on zoom-in relative to the full-height crop
+
+# Two-video layout ("ADHD mode"): main clip on top, muted loop underneath.
+layout = "single"                # single | split
+split_ratio = 0.30               # height share of the second video
+split_position = "bottom"        # bottom | top
+split_dir = "assets/split"       # folder with loop videos (mp4/webm/mov)
+split_file = ""                  # or one specific file; overrides split_dir
+split_fit = "cover"              # cover (crop to fill) | contain (letterbox)
+split_brightness = 0.0           # e.g. -0.1 to dim the second video
 width = 1080
 height = 1920
 fps = 30

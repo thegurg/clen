@@ -4,7 +4,7 @@ import json
 import time
 from pathlib import Path
 
-from . import face, llm, subtitles, transcribe
+from . import face, layout as layout_mod, llm, split as split_mod, subtitles, transcribe
 from .config import Config, log
 from .download import fetch, local_source, probe
 from .models import Clip, SourceMeta, fmt_time
@@ -167,9 +167,19 @@ def run(
     if stage_idx <= 3:
         log("▸ rendering")
         for idx, clip in enumerate(clips, 1):
+            split_src = split_mod.pick(cfg, idx, clip.duration)
+            lay = layout_mod.compute(cfg, split_src is not None)
             ass_path = work_dir / f"clip_{idx:02d}.ass"
-            subtitles.build(transcript.words, clip.start, clip.end, cfg, ass_path)
-            plan = face.plan_crop(meta, clip, cfg)
+            base_margin = int(cfg.get("render.margin_v", 300))
+            subtitles.build(
+                transcript.words,
+                clip.start,
+                clip.end,
+                cfg,
+                ass_path,
+                margin_v=lay.subtitle_margin(base_margin),
+            )
+            plan = face.plan_crop(meta, clip, cfg, lay.width, lay.main_height)
             render_clip(
                 meta,
                 clip,
@@ -179,6 +189,8 @@ def run(
                 idx,
                 len(clips),
                 plan=plan,
+                split=split_src,
+                layout=lay,
             )
         _write_notes(out_dir, clips, meta, prefix)
 

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Download a few short loops for split-screen mode.
+# usage: ./fetch-split <url> [<url> ...]
+set -euo pipefail
+
+cd "$(dirname "$(readlink -f "$0")")"
+
+if [[ "$#" -eq 0 ]]; then
+  echo "usage: ./fetch-split <url> [<url> ...]" >&2
+  exit 2
+fi
+
+if ! command -v yt-dlp >/dev/null 2>&1; then
+  echo "yt-dlp not found in PATH" >&2
+  exit 1
+fi
+
+mkdir -p assets/split
+seconds="${SPLIT_SECONDS:-90}"
+
+for url in "$@"; do
+  echo "▸ $url"
+  yt-dlp \
+    --no-playlist \
+    --no-warnings \
+    --no-progress \
+    -f "bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720]" \
+    --merge-output-format mp4 \
+    --download-sections "*0-${seconds}" \
+    -o "assets/split/%(id)s.%(ext)s" \
+    "$url"
+done
+
+echo "done → assets/split"

@@ -66,6 +66,34 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="auto-zoom when the face is small (use --no-zoom to keep the full-height crop)",
     )
+    parser.add_argument(
+        "--split",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="stack a second (muted) video under the main one, ADHD-style",
+    )
+    parser.add_argument(
+        "--split-ratio",
+        type=float,
+        help="height share of the second video, 0.15–0.70 (default 0.30)",
+    )
+    parser.add_argument("--split-file", help="use one specific video as the second one")
+    parser.add_argument("--split-dir", help="folder with loop videos (default: assets/split)")
+    parser.add_argument(
+        "--split-position",
+        choices=["bottom", "top"],
+        help="where the second video goes (default: bottom)",
+    )
+    parser.add_argument(
+        "--split-fit",
+        choices=["cover", "contain"],
+        help="fill the strip by cropping (cover) or letterbox it (contain)",
+    )
+    parser.add_argument(
+        "--split-brightness",
+        type=float,
+        help="darken the second video, e.g. -0.1 (default: 0)",
+    )
     parser.add_argument("--preset", help="x264 preset (veryfast is a good default)")
     parser.add_argument("--crf", type=int, help="x264 quality (lower = better, default 20)")
     parser.add_argument("--api-key", help="API key for the selected LLM provider")
@@ -74,6 +102,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def apply_overrides(cfg, args: argparse.Namespace) -> None:
+    layout = None
+    if args.split is True:
+        layout = "split"
+    elif args.split is False:
+        layout = "single"
+
     pairs = [
         ("select.clips", args.clips),
         ("select.min_sec", args.min),
@@ -88,6 +122,13 @@ def apply_overrides(cfg, args: argparse.Namespace) -> None:
         ("render.font", args.font),
         ("render.reframe", args.reframe),
         ("render.zoom", args.zoom),
+        ("render.layout", layout),
+        ("render.split_ratio", args.split_ratio),
+        ("render.split_file", args.split_file),
+        ("render.split_dir", args.split_dir),
+        ("render.split_position", args.split_position),
+        ("render.split_fit", args.split_fit),
+        ("render.split_brightness", args.split_brightness),
         ("render.preset", args.preset),
         ("render.crf", args.crf),
     ]
@@ -106,11 +147,23 @@ def apply_overrides(cfg, args: argparse.Namespace) -> None:
         os.environ[str(env_name)] = args.api_key
 
 
+def _clean_arg(value: str | None) -> str | None:
+    """Tolerate pasted URLs wrapped in quotes: ./clip "'https://...'"."""
+    if value is None:
+        return None
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        value = value[1:-1].strip()
+    return value or None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if not args.url and not args.file:
+    url = _clean_arg(args.url)
+    file = _clean_arg(args.file)
+    if not url and not file:
         parser.print_help()
         log("")
         log("example: ./clip \"https://www.youtube.com/watch?v=...\"")
@@ -123,8 +176,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return run(
             cfg,
-            url=args.url,
-            file=args.file,
+            url=url,
+            file=file,
             dry_run=args.dry_run,
             start_stage=args.start_stage,
         )

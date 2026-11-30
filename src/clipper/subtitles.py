@@ -44,7 +44,14 @@ def _group_cues(words: list[Word], max_words: int, max_chars: int = 24) -> list[
     return cues
 
 
-def build(words: list[Word], clip_start: float, clip_end: float, cfg: Config, path: Path) -> Path:
+def build(
+    words: list[Word],
+    clip_start: float,
+    clip_end: float,
+    cfg: Config,
+    path: Path,
+    margin_v: int | None = None,
+) -> Path:
     width = int(cfg.get("render.width", 1080))
     height = int(cfg.get("render.height", 1920))
     font = str(cfg.get("render.font", "Anton"))
@@ -55,7 +62,8 @@ def build(words: list[Word], clip_start: float, clip_end: float, cfg: Config, pa
     outline_color = str(cfg.get("render.outline_color", "&H00000000"))
     outline = int(cfg.get("render.outline", 6))
     shadow = int(cfg.get("render.shadow", 2))
-    margin_v = int(cfg.get("render.margin_v", 300))
+    if margin_v is None:
+        margin_v = int(cfg.get("render.margin_v", 300))
     max_words = int(cfg.get("render.max_words_per_cue", 3))
     max_chars = int(cfg.get("render.max_chars_per_cue", 24))
 
